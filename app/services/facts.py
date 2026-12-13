@@ -72,17 +72,47 @@ You are given a list of attributes. For each attribute return the value the pers
 Never guess or infer missing values. Return ONLY JSON: {"facts": {"<key>": <value|null>, ...}}"""
 
 
-def _extract_llm(question: str, schema: List[dict]) -> Dict[str, Any]:
-    lines = []
-    for a in schema:
-        extra = f" options={a['options']}" if a["options"] else ""
-        lines.append(f"- {a['key']} ({a['type']}): {a['label']}{extra}")
-    data = llm.complete_json(FACTS_SYSTEM, f"Attributes:\n" + "\n".join(lines) + f"\n\nQuestion: {question}")
-    raw = data.get("facts", {}) if isinstance(data, dict) else {}
+
+def _extract_llm(question: str, schema: List[Dict[str, Any]]) -> Dict[str, Any]:
+    lines = [
+        f"- {a['key']} ({a['type']}): {a['label']}"
+        for a in schema
+    ]
+
+    data = llm.complete_json(
+        FACTS_SYSTEM,
+        "Attributes:\n"
+        + "\n".join(lines)
+        + f"\n\nQuestion: {question}"
+    )
+
+    # 1. Validate the top-level response
+    if not isinstance(data, dict):
+        raise llm.LLMError("LLM response must be a JSON object")
+
+    # 2. Get the facts object
+    raw = data.get("facts")
+
+    # 3. Validate the facts structure
+    if not isinstance(raw, dict):
+        raise llm.LLMError("LLM response must contain a facts object")
+
+    # 4. Identify unexpected attributes
+    expected_keys = {a["key"] for a in schema}
+    extra_keys = set(raw.keys()) - expected_keys
+
+    if extra_keys:
+        logging.warning("LLM returned unexpected attributes: %s", extra_keys)
+
+    # 5. Normalize all expected attributes
     facts = {}
+
     for a in schema:
-        facts[a["key"]] = _coerce(raw.get(a["key"]), a)
+        value = raw.get(a["key"])
+        facts[a["key"]] = _coerce(value, a)
+
     return facts
+
 
 
 def _coerce(value, attr) -> Any:
